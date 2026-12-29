@@ -427,15 +427,15 @@ HARD_MAX_VERIFY_RETRIES = 2
 
 A2A_COMPACT_PREFIX = (
     "[A2A-COMPACT] Reply in English ASCII only (<=5 lines, no prose or code fences):\n"
-    "ST:<OK|FAIL|BLOCKED|NEED_DECISION> | T:<task_id> | REF:<branch@sha or cwd>\n"
+    "ST:<OK|FAIL|BLOCKED|NEED_DECISION|NEED_CTX> | T:<task_id> | REF:<branch@sha or cwd>\n"
     "CHG:<path:L1-L2(brief delta); ... or none>\n"
-    "TST:<exact cmd=pass/total or not-run(reason)> | ERR:<1-line root cause or none>\n"
+    "TST:<exact cmd=pass/total or not-run(reason)> | ERR:<1-2 lines @ log_path or [item :: why] or none>\n"
     "ART:<path or none> | NEXT:<merge|retry|review|ask>\n"
-    "Never omit failing test commands or error root causes.\n\n"
+    "Never fabricate missing context (use ST:NEED_CTX) or omit failing test commands/errors.\n\n"
 )
 A2A_KNOWN_KEYS = ("ST", "T", "REF", "CHG", "TST", "ERR", "ART", "NEXT")
 A2A_REQUIRED_KEYS = ("ST", "T", "CHG", "TST", "ERR", "NEXT")
-A2A_VALID_STATUSES = {"OK", "FAIL", "BLOCKED", "NEED_DECISION"}
+A2A_VALID_STATUSES = {"OK", "FAIL", "BLOCKED", "NEED_DECISION", "NEED_CTX"}
 _A2A_KEY_RE = re.compile(r"(?:^|\|)\s*(ST|T|REF|CHG|TST|ERR|ART|NEXT)\s*:")
 
 
