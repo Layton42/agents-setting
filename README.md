@@ -1,33 +1,35 @@
 # agents-setting
 
-Windows 11 환경에서 **Orca + Antigravity + Claude Code + OpenCode 2**를 일관된 규칙, 프롬프트 토큰 최적화, `A2A-COMPACT` 내부 통신 프로토콜로 구성하기 위한 이식용 세팅 패키지입니다.
+> Language: **English** | [한국어](./README.ko.md)
 
-## 폴더 구조
+Portable Windows 11 configuration kit for **Orca + Antigravity (`agy`) + Claude Code + OpenCode 2**, built around minimal always-on system prompts, progressive skill disclosure, and the `A2A-COMPACT` internal agent wire protocol.
 
-- **[orca-setup/](./orca-setup/README.md)** — 누구나 바로 따라 적용할 수 있는 핵심 Orca/Antigravity/Claude 세팅
-  - `gemini/config/` (`AGENTS.md`, `rules/core-windows.md`, `rules/swarm-routing.md`, `rules/visual-verification.md`)
+## Repository Structure
+
+- **[orca-setup/](./orca-setup/README.md)** — Core setup kit anyone can apply directly:
+  - `gemini/config/`: `AGENTS.md` (12 lines, `always_on`), `rules/core-windows.md` (28 lines, `always_on`), `rules/swarm-routing.md` (`model_decision`), `rules/visual-verification.md` (`model_decision`)
   - `claude/CLAUDE.md`
-  - `agents/skills/skill-catalog/SKILL.md`
+  - `agents/skills/skill-catalog/SKILL.md` (on-demand index for archived specialist skills)
   - `A2A-COMPACT.md`, `WHY.md`, `scripts/apply-setup.ps1`
-- **[extras/](./extras/README.md)** — 선택형 외부 연동·확장 도구
+- **[extras/](./extras/README.md)** — Optional external integrations and guard tools:
   - `free-worker-batch/`: `run-opencode-batch.py`, `check-openrouter-quota.ps1`
   - `routing/`: `orchestration-routing.md`, `free-worker-routing.md`
   - `cos-guard/`: `cos-open-worker.ps1`, `cos-guard-verify.md`, `cos.example.json`
   - `visual/`: `visual_diff.py`
-- **[WHY.md](./WHY.md)** — 설계 의도, 버린 대안, 2026-12-28/29 실측 근거
+- **[WHY.md](./WHY.md)** ([한국어](./WHY.ko.md)) — Design rationale, rejected alternatives, and measured pilot data.
 
-## 빠른 시작
+## Quick Start (Windows PowerShell)
 
 ```powershell
-# 1. 핵심 세팅 사전 확인 (-DryRun)
+# 1. Preview target paths without writing files
 pwsh -NoProfile -File ".\orca-setup\scripts\apply-setup.ps1" -DryRun
 
-# 2. 핵심 세팅 적용 (기존 파일 자동 백업)
+# 2. Apply core setup (backs up existing files as *.bak-YYYYMMDD-HHmmss)
 pwsh -NoProfile -File ".\orca-setup\scripts\apply-setup.ps1"
 ```
 
-외부 확장 도구(`extras/`)는 필요한 폴더만 골라 `D:\orca-tools\` 또는 원하는 도구 폴더로 복사해 사용하면 됩니다.
+Copy only the modules you need from `extras/` into your local tools directory (for example `D:\orca-tools\`).
 
-## 보안 및 개인정보
-- API 키, 토큰, `.env`, 개인 사용자명, 개인 프로젝트 경로는 포함되어 있지 않습니다.
-- 모든 사용자 홈 경로는 `%USERPROFILE%`를 사용합니다.
+## Privacy & Security
+- Contains no API keys, tokens, `.env` files, personal usernames, or private project paths.
+- All user home paths use `%USERPROFILE%`.
