@@ -1,0 +1,60 @@
+{
+  "version": 5,
+  "vault": "<PATH_TO_VAULT>",
+  "vault_ai": "<PATH_TO_VAULT_AI_CLONE>",
+  "chief_root": "<PATH_TO_CHIEF_WORKSPACE_OUTSIDE_REPO_AND_CLONE>",
+  "files_root": "<PATH_TO_LARGE_FILES>",
+  "engine_root": "<PATH_TO_COS_MESH_REPO>",
+  "search": {
+    "budget": 2500,
+    "min_coverage": 0.35,
+    "raw_below": 2
+  },
+  "review": {
+    "max_items": 20
+  },
+  "dashboard": {
+    "port": 8765,
+    "quota_command": []
+  },
+  "backup": {
+    "repo": "<PATH_TO_LOCAL_RESTIC_REPO>",
+    "remote": "rclone:gdrive:cos-restic",
+    "password_command": null,
+    "max_age_days": 7,
+    "keep": {
+      "daily": 7,
+      "weekly": 4,
+      "monthly": 6
+    },
+    "excludes": [
+      "node_modules/",
+      ".venv/",
+      "__pycache__/",
+      ".pytest_cache/",
+      "~$*",
+      ".env",
+      ".env.*"
+    ],
+    "extra": []
+  },
+  "tiers": {
+    "free": { "rank": 1, "family": "free", "escalate_to": "sonnet" },
+    "sonnet": { "rank": 2, "family": "claude", "escalate_to": "opus" },
+    "opus": { "rank": 3, "family": "claude", "escalate_to": null },
+    "neon": { "rank": 3, "family": "gemini", "escalate_to": null }
+  },
+  "projects": {
+    "example_app": {
+      "path": "<PATH_TO_PROJECT>",
+      "aliases": ["example"],
+      "verify": [["pytest", "-q"]],
+      "excludes": ["dist/"]
+    },
+    "example_docs": {
+      "path": "<PATH_TO_DOCS_PROJECT>",
+      "backup_only": true,
+      "excludes": []
+    }
+  }
+}
