@@ -426,7 +426,7 @@ HARD_MAX_PARALLEL = 3
 HARD_MAX_VERIFY_RETRIES = 2
 
 A2A_COMPACT_PREFIX = (
-    "[A2A-COMPACT] Reply in English ASCII only (<=5 lines, no prose or code fences):\n"
+    "[A2A-COMPACT] Reply in English ASCII (<=5 lines, no prose or code fences; keep verbatim non-ASCII paths/errors if any):\n"
     "ST:<OK|FAIL|BLOCKED|NEED_DECISION|NEED_CTX> | T:<task_id> | REF:<branch@sha or cwd>\n"
     "CHG:<path:L1-L2(brief delta); ... or none>\n"
     "TST:<exact cmd=pass/total or not-run(reason)> | ERR:<1-2 lines @ log_path or [item :: why] or none>\n"
@@ -436,6 +436,7 @@ A2A_COMPACT_PREFIX = (
 A2A_KNOWN_KEYS = ("ST", "T", "REF", "CHG", "TST", "ERR", "ART", "NEXT")
 A2A_REQUIRED_KEYS = ("ST", "T", "CHG", "TST", "ERR", "NEXT")
 A2A_VALID_STATUSES = {"OK", "FAIL", "BLOCKED", "NEED_DECISION", "NEED_CTX"}
+A2A_HALT_STATUSES = {"NEED_CTX", "NEED_DECISION", "BLOCKED"}
 _A2A_KEY_RE = re.compile(r"(?:^|\|)\s*(ST|T|REF|CHG|TST|ERR|ART|NEXT)\s*:")
 
 
@@ -1218,6 +1219,31 @@ def execute_task(
                     "output": res["output"],
                     "cost": total_cost,
                     "error": f"Modified/created files outside allowed_paths: {', '.join(bad_paths)}",
+                }
+                if context_pack_error:
+                    payload["context_pack_error"] = context_pack_error
+                return _attach_telemetry(
+                    payload,
+                    total_tokens,
+                    compact_enabled,
+                    artifact_dir=artifact_dir,
+                    max_inline_output=max_inline_output,
+                    changed_files=changed_files,
+                )
+        if compact_enabled:
+            compact_st = parse_a2a_compact(res["output"]).get("compact_fields", {}).get("ST")
+            if compact_st in A2A_HALT_STATUSES:
+                payload = {
+                    "id": task_id,
+                    "status": compact_st.lower(),
+                    "model_used": current_model,
+                    "fallback_used": fallback_used,
+                    "attempts": attempts,
+                    "elapsed_s": total_elapsed,
+                    "verify_ok": verify_ok,
+                    "output": res["output"],
+                    "cost": total_cost,
+                    "error": f"Worker halted with ST:{compact_st}",
                 }
                 if context_pack_error:
                     payload["context_pack_error"] = context_pack_error
