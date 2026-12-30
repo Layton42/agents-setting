@@ -5,7 +5,7 @@ description: Comparing or verifying past commits in registered projects, or when
 
 # Comparing or Verifying Past Commits: No Unregistered Worktrees
 
-An unregistered `git worktree add` inside a registered project (e.g., `.verify-worktree/`) is blocked by the `cos-guard` `Unassigned worktree` policy, which then also blocks `git worktree remove`. Use, in order:
+An unregistered `git worktree add` inside a registered project (e.g., `.opennote-verify/`) is blocked by the `cos-guard` `Unassigned worktree` policy, which then also blocks `git worktree remove`. Use, in order:
 
 1. **Read-only Git (no worktree or temp files):** compare files, functions, or settings with `git show <rev>:<path>`, `git diff <revA>..<revB> -- <path>`, or `git log -p -n <N> -- <path>`.
 2. **Full build/test of a past commit, only if needed:** extract with `git archive` (no `.git` metadata) to an OS temp directory outside the registered project (`%TEMP%\verify-<rev>` or `/tmp/verify-<rev>`), in two steps to avoid shell-pipe limits. Delete the folder and `.tar` afterwards.
