@@ -56,6 +56,33 @@ function Test-ContainsReparseDescendant {
     return $false
 }
 
+function Test-IsTreeExpired {
+    param(
+        [string]$DirPath,
+        [datetime]$Cutoff
+    )
+    $queue = [System.Collections.Generic.Queue[string]]::new()
+    $queue.Enqueue($DirPath)
+    while ($queue.Count -gt 0) {
+        $cur = $queue.Dequeue()
+        try {
+            $di = [System.IO.DirectoryInfo]::new($cur)
+            if (Test-IsReparsePoint $di) { return $false }
+            if ($di.LastWriteTime -ge $Cutoff) { return $false }
+            foreach ($entry in $di.EnumerateFileSystemInfos()) {
+                if (Test-IsReparsePoint $entry) { return $false }
+                if ($entry.LastWriteTime -ge $Cutoff) { return $false }
+                if ($entry -is [System.IO.DirectoryInfo]) {
+                    $queue.Enqueue($entry.FullName)
+                }
+            }
+        } catch {
+            return $false
+        }
+    }
+    return $true
+}
+
 $removed = 0
 $skippedReparse = 0
 $errors = 0
@@ -75,9 +102,15 @@ foreach ($rootPath in $roots) {
             $skippedReparse++
             continue
         }
-        if ($child.LastWriteTime -ge $cutoff) { continue }
-        if ($child.PSIsContainer -and (Test-ContainsReparseDescendant -DirPath $child.FullName)) {
-            $skippedReparse++
+        if ($child.PSIsContainer) {
+            if (Test-ContainsReparseDescendant -DirPath $child.FullName) {
+                $skippedReparse++
+                continue
+            }
+            if (-not (Test-IsTreeExpired -DirPath $child.FullName -Cutoff $cutoff)) {
+                continue
+            }
+        } elseif ($child.LastWriteTime -ge $cutoff) {
             continue
         }
 
