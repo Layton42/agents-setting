@@ -1,35 +1,42 @@
 # agents-setting
 
-> Language: **English** | [한국어](./README.ko.md)
+Language: **English** | [한국어](./README.ko.md)
 
-Portable Windows 11 configuration kit for **Orca + Antigravity (`agy`) + Claude Code + OpenCode 2**, built around minimal always-on system prompts, progressive skill disclosure, and the `A2A-COMPACT` internal agent wire protocol.
+Portable Windows 11 configuration kit for Orca, Antigravity (`agy`), Claude Code, and OpenCode 2. It keeps always-on prompts minimal, loads specialist rules on demand, enforces `A2A-COMPACT` on delegated traffic, and isolates temp cleanup behind a fail-closed quarantine script.
 
-## Repository Structure
+## Repository layout
 
-- **[orca-setup/](./orca-setup/README.md)** — Core setup kit anyone can apply directly:
-  - `gemini/config/`: `AGENTS.md` (12 lines, `always_on`), `rules/core-windows.md` (28 lines, `always_on`), `rules/swarm-routing.md` (`model_decision`), `rules/visual-verification.md` (`model_decision`)
-  - `claude/CLAUDE.md`
-  - `agents/skills/skill-catalog/SKILL.md` (on-demand index for archived specialist skills)
-  - `A2A-COMPACT.md`, `WHY.md`, `scripts/apply-setup.ps1`
-- **[extras/](./extras/README.md)** — Optional external integrations and guard tools:
-  - `free-worker-batch/`: `run-opencode-batch.py`, `check-openrouter-quota.ps1`
-  - `routing/`: `orchestration-routing.md`, `free-worker-routing.md`
-  - `cos-guard/`: `cos-open-worker.ps1`, `cos-guard-verify.md`, `cos.example.json`
-  - `visual/`: `visual_diff.py`
-- **[WHY.md](./WHY.md)** ([한국어](./WHY.ko.md)) — Design rationale, rejected alternatives, and measured pilot data.
+| Path | Target install path | Mode | Purpose |
+| --- | --- | --- | --- |
+| `orca-setup/gemini/config/AGENTS.md` | `%USERPROFILE%\.gemini\config\AGENTS.md` | `always_on` | Antigravity global entry rules (12 lines) |
+| `orca-setup/gemini/config/rules/core-windows.md` | `%USERPROFILE%\.gemini\config\rules\core-windows.md` | `always_on` | Windows 11 safety boundaries and working rules (28 lines) |
+| `orca-setup/gemini/config/rules/swarm-routing.md` | `%USERPROFILE%\.gemini\config\rules\swarm-routing.md` | `model_decision` | `/swarm` model routing and wire format |
+| `orca-setup/gemini/config/rules/visual-verification.md` | `%USERPROFILE%\.gemini\config\rules\visual-verification.md` | `model_decision` | UI and diagram visual verification rules |
+| `orca-setup/claude/CLAUDE.md` | `%USERPROFILE%\.claude\CLAUDE.md` | `always_on` | Claude Code global entry rules |
+| `orca-setup/agents/skills/skill-catalog/SKILL.md` | `%USERPROFILE%\.agents\skills\skill-catalog\SKILL.md` | `on-demand` | Index for archived specialist skills |
+| `orca-setup/A2A-COMPACT.md` | `%USERPROFILE%\.agents\docs\A2A-COMPACT.md` | reference | Internal agent wire protocol |
+| `orca-setup/scripts/apply-setup.ps1` | run from repo | script | Backs up existing files and applies `orca-setup/` |
+| `scripts/export-from-local.ps1` | run from repo | script | Exports sanitized live configs/tools and audits for PII/secrets |
+| `extras/` | copy as needed to `D:\orca-tools\` | optional | Batch runner, `pack-context.py`, timeout report, routing, `cos-guard`, temp cleanup, `visual_diff.py` |
 
-## Quick Start (Windows PowerShell)
+See [WHY.md](./WHY.md) ([한국어](./WHY.ko.md)) for design rationale and measured results, and [extras/README.md](./extras/README.md) for optional tool modules.
+
+## Quick start (Windows PowerShell)
 
 ```powershell
-# 1. Preview target paths without writing files
+# Preview target paths without writing files
 pwsh -NoProfile -File ".\orca-setup\scripts\apply-setup.ps1" -DryRun
 
-# 2. Apply core setup (backs up existing files as *.bak-YYYYMMDD-HHmmss)
+# Apply core setup (backs up existing files as *.bak-YYYYMMDD-HHmmss)
 pwsh -NoProfile -File ".\orca-setup\scripts\apply-setup.ps1"
+
+# Refresh sanitized export from local configs/tools and verify zero PII/secrets
+pwsh -NoProfile -File ".\scripts\export-from-local.ps1"
 ```
 
-Copy only the modules you need from `extras/` into your local tools directory (for example `D:\orca-tools\`).
+Start a new session after applying so updated `AGENTS.md` and `rules/*.md` take effect.
 
-## Privacy & Security
-- Contains no API keys, tokens, `.env` files, personal usernames, or private project paths.
-- All user home paths use `%USERPROFILE%`.
+## Privacy and security
+
+- No API keys, tokens, `.env` files, personal usernames, or private project paths are stored here.
+- All user home paths use `%USERPROFILE%`, verified automatically by `scripts/export-from-local.ps1`.
