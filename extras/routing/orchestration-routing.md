@@ -69,6 +69,7 @@ Use only for fallback, sensitive core code, or user-requested high-stakes work. 
 Applies only after work is delegated to Orca workers, `/swarm` workers, or `run-opencode-batch.py`. Do not delegate extra tasks just to apply this protocol (`Direct by default` still governs).
 
 - **Language boundary:** Use English telegraphic ASCII for `task-create --spec`, `send`, `reply`, `worker_done`, `/swarm` board posts, and batch worker reports. Keep final user responses, questions, and approval summaries (`toolSummary`) in Korean.
+- **Reasoning & scope boundary:** Apply `A2A-COMPACT` ONLY to final reports on closed code/test/patch tasks (never restrict mid-task reasoning or tool calls). Set `"compact": false` / `--no-compact` for open-ended research, architecture exploration, long-form docs, or qualitative UI reviews.
 - **Operators (Zero-Legend ASCII; no Unicode math):** Use `=>` (if-then), `->` (flow), `&&`/`||` (and/or), `!=`/`<=`, `:=` (assign), `ALL`/`ANY x in S`, `L10..20`. Never use Unicode math symbols (`∀`, `∃`, `⇒`, `¬`, `∈`, `≠`).
 - **Explicit negation:** Never use bare `!` for prohibitions; write explicit `DENY:` or `MUST_NOT:`.
 - **Pass-by-Reference:** Never paste source code, diffs, or full logs into inbox messages. Pass `SPEC:<path/to/spec.md>`, `path:L10-25`, `[note_id#section]`, `branch@sha`, or artifact paths (`verify.log`, `.orca/artifacts/<task_id>.*`). When a frozen `cos-mesh` `spec.md` exists, pass its path instead of re-summarizing it (keep `cos-mesh` required headings `## 완료 기준` and `## Verification` intact).

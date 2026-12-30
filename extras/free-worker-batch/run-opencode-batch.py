@@ -16,6 +16,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import importlib.util
+import inspect
 import json
 import os
 import shutil
@@ -426,7 +427,7 @@ HARD_MAX_PARALLEL = 3
 HARD_MAX_VERIFY_RETRIES = 2
 
 A2A_COMPACT_PREFIX = (
-    "[A2A-COMPACT] Reply in English ASCII (<=5 lines, no prose or code fences; keep verbatim non-ASCII paths/errors if any):\n"
+    "[A2A-COMPACT] Reason and use tools normally; format ONLY your final reply in English ASCII (<=5 lines, no prose or code fences; keep verbatim non-ASCII paths/errors if any):\n"
     "ST:<OK|FAIL|BLOCKED|NEED_DECISION|NEED_CTX> | T:<task_id> | REF:<branch@sha or cwd>\n"
     "CHG:<path:L1-L2(brief delta); ... or none>\n"
     "TST:<exact cmd=pass/total or not-run(reason)> | ERR:<1-2 lines @ log_path or [item :: why] or none>\n"
@@ -624,6 +625,7 @@ def run_opencode_once(
 
     text_parts: list[str] = []
     stderr_lines: list[str] = []
+    tool_trace: list[str] = []
     abort_reason: str | None = None
     abort_detail: str | None = None
     rate_limit_hits = 0
@@ -660,6 +662,17 @@ def run_opencode_once(
                 txt = part.get("text")
                 if isinstance(txt, str):
                     text_parts.append(txt)
+            elif etype in ("tool_use", "tool_call", "tool_result") or (
+                isinstance(evt.get("part"), dict) and evt["part"].get("type") == "tool"
+            ):
+                part = evt.get("part") if isinstance(evt.get("part"), dict) else {}
+                tname = str(part.get("tool") or part.get("name") or evt.get("tool") or etype or "tool")
+                state = part.get("state") if isinstance(part.get("state"), dict) else {}
+                tstate = str(state.get("status") or part.get("status") or "")
+                rel_s = int(time.monotonic() - start)
+                tool_trace.append(f"+{rel_s}s {tname}" + (f"({tstate})" if tstate else ""))
+                if len(tool_trace) > 20:
+                    del tool_trace[:-20]
             elif etype == "step_finish":
                 part = evt.get("part") or {}
                 if isinstance(part.get("cost"), (int, float)):
@@ -727,6 +740,7 @@ def run_opencode_once(
             "elapsed_s": elapsed,
             "cost": cost,
             "tokens": tokens,
+            "tool_trace": tool_trace,
         }
 
     if proc.returncode != 0:
@@ -739,6 +753,7 @@ def run_opencode_once(
             "elapsed_s": elapsed,
             "cost": cost,
             "tokens": tokens,
+            "tool_trace": tool_trace,
         }
 
     return {
@@ -768,6 +783,79 @@ def _git_dirty_paths(cwd: str) -> set[str]:
             raw = raw.split(" -> ")[-1].strip()
         out.add(raw.strip('"').replace("\\", "/").lstrip("./").rstrip("/"))
     return out
+
+
+_CHG_LINE_SUFFIX_RE = re.compile(r":(?:L\d+(?:-L?\d+)?|\d+(?:-\d+)?)$")
+
+
+def _parse_chg_paths(chg_value: str) -> list[str]:
+    """Parse an A2A CHG field into normalized file paths (ignoring (...) annotations)."""
+    raw = (chg_value or "").strip()
+    if not raw or raw.lower() in ("none", "n/a", "-"):
+        return []
+    # Strip text inside parentheses (e.g. "mod.py:L1-L2(updated)").
+    cleaned: list[str] = []
+    depth = 0
+    buf: list[str] = []
+    for ch in raw:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            buf.append(ch)
+    cleaned.append("".join(buf))
+    entries: list[str] = []
+    for part in ";".join(cleaned).split(";"):
+        entry = part.strip()
+        if not entry:
+            continue
+        entry = _CHG_LINE_SUFFIX_RE.sub("", entry)
+        entry = entry.replace("\\", "/")
+        while entry.startswith("./"):
+            entry = entry[2:]
+        entry = entry.rstrip("/")
+        if entry:
+            entries.append(entry)
+    return entries
+
+
+def _check_chg_mismatch(chg_value: str, changed_files: list[str]) -> dict[str, Any] | None:
+    """Compare reported CHG paths vs actual git changed_files. None if they match."""
+    reported = _parse_chg_paths(chg_value)
+    actual = [
+        str(f).replace("\\", "/").lstrip("./").rstrip("/") for f in (changed_files or [])
+    ]
+
+    def norm(p: str) -> str:
+        return p.rstrip("/")
+
+    actual_set = {norm(a) for a in actual}
+    reported_norm = [norm(r) for r in reported]
+
+    matched_actual: set[str] = set()
+    unverified: list[str] = []
+    for r in reported_norm:
+        if r in actual_set:
+            matched_actual.add(r)
+            continue
+        # Unambiguous suffix match when reported is a basename/subpath of an actual file.
+        candidates = {a for a in actual_set if a.endswith("/" + r) or a == r}
+        if len(candidates) == 1:
+            matched_actual.add(next(iter(candidates)))
+        else:
+            unverified.append(r)
+
+    unreported = sorted(actual_set - matched_actual)
+    if not unreported and not unverified:
+        # Every reported path maps to an actual changed file and vice versa.
+        return None
+    return {
+        "reported": sorted(set(reported_norm)),
+        "actual": sorted(actual_set),
+        "unreported": unreported,
+        "unverified": unverified,
+    }
 
 
 def _out_of_scope_paths(changed: set[str], allowed: list[str]) -> list[str]:
@@ -1064,10 +1152,25 @@ class BatchCheckpointStore:
             raise
 
 
-def _build_opt_in_context_pack(cwd: str, cfg: dict[str, Any]) -> tuple[str | None, str | None]:
+def _build_opt_in_context_pack(
+    cwd: str,
+    cfg: dict[str, Any],
+    allowed_paths: list[str] | None = None,
+    is_open_track: bool = False,
+) -> tuple[str | None, str | None]:
     targets = [str(x) for x in (cfg.get("targets") or []) if str(x).strip()]
-    if not targets:
+    brain_refs = [str(x) for x in (cfg.get("brain_refs") or []) if str(x).strip()]
+    lessons_paths = [str(x) for x in (cfg.get("lessons_paths") or []) if str(x).strip()]
+    include_lessons = bool(cfg.get("include_lessons", False))
+
+    # Sensitive filename check on requested paths (paths only, never prose bodies).
+    for p in [*targets, *lessons_paths]:
+        if SENSITIVE_FILENAME_RE.search(p):
+            return None, f"sensitive filename blocked in context_pack request: {p}"
+
+    if not targets and not brain_refs and not lessons_paths and not include_lessons:
         return None, None
+
     packer_path = Path(__file__).resolve().parent / "pack-context.py"
     if not packer_path.is_file():
         return None, f"pack-context.py not found at {packer_path}"
@@ -1077,14 +1180,36 @@ def _build_opt_in_context_pack(cwd: str, cfg: dict[str, Any]) -> tuple[str | Non
             return None, "failed to load pack-context.py spec"
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        pack = mod.build_context_pack(
-            cwd=cwd,
-            targets=targets,
-            symbols=[str(s) for s in (cfg.get("symbols") or []) if str(s).strip()] or None,
-            max_related=int(cfg.get("max_related", 8)),
-            max_chars=int(cfg.get("max_chars", 4000)),
-            include_snippets=bool(cfg.get("include_snippets", False)),
-        )
+        candidate_kwargs: dict[str, Any] = {
+            "cwd": cwd,
+            "targets": targets,
+            "symbols": [str(s) for s in (cfg.get("symbols") or []) if str(s).strip()] or None,
+            "max_related": int(cfg.get("max_related", 8)),
+            "max_chars": int(cfg.get("max_chars", 4000)),
+            "include_snippets": bool(cfg.get("include_snippets", False)),
+            "brain_refs": brain_refs or None,
+            "brain_root": cfg.get("brain_root"),
+            "track_mode": "open" if is_open_track else "zdr",
+            "max_brain_chars": cfg.get("max_brain_chars"),
+            "lessons_paths": lessons_paths or None,
+            "include_lessons": include_lessons,
+            "match_paths": cfg.get("match_paths") or allowed_paths,
+            "max_lessons": cfg.get("max_lessons"),
+            "max_lessons_chars": cfg.get("max_lessons_chars"),
+        }
+        # Safe forward/backward compatibility: only pass kwargs the installed
+        # pack-context.py actually supports.
+        try:
+            supported = set(inspect.signature(mod.build_context_pack).parameters)
+            if any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in inspect.signature(mod.build_context_pack).parameters.values()
+            ):
+                supported = set(candidate_kwargs)
+        except (TypeError, ValueError):
+            supported = set(candidate_kwargs)
+        kwargs = {k: v for k, v in candidate_kwargs.items() if k in supported}
+        pack = mod.build_context_pack(**kwargs)
         return str(pack.get("rendered_text") or "").strip() or None, None
     except Exception as exc:
         return None, f"context_pack failed: {exc}"
@@ -1126,19 +1251,67 @@ def execute_task(
     current_model = model
     fallback_used = False
     context_pack_error: str | None = None
+    is_open_track = (model in OPEN_TRACK_MODELS) or (str(fallback_model or "") in OPEN_TRACK_MODELS)
     prefix_parts: list[str] = []
     if compact_enabled and "[A2A-COMPACT]" not in prompt:
         prefix_parts.append(A2A_COMPACT_PREFIX)
     if allowed_paths:
+        env_tail = (
+            " Environment: Windows 11, PowerShell 7 (use native Windows paths directly; do NOT probe Linux paths)."
+            if os.name == "nt"
+            else ""
+        )
         prefix_parts.append(
             "[SCOPE] Modify ONLY: " + ", ".join(allowed_paths)
             + ". Do NOT create new crates/files outside this list. "
-            "Start editing within 3 tool calls; do not scan unrelated directories.\n\n"
+            "Start editing within 3 tool calls; do not scan unrelated directories."
+            + env_tail
+            + "\n\n"
+        )
+    elif os.name == "nt" and "[ENV]" not in prompt:
+        prefix_parts.append(
+            "[ENV] Windows 11, PowerShell 7 (use native Windows paths directly; do NOT probe Linux paths).\n\n"
         )
     if compact_enabled and f"T:{task_id}" not in prompt and f"[TASK_ID] {task_id}" not in prompt:
         prefix_parts.append(f"[TASK_ID] {task_id}\n\n")
     if isinstance(task.get("context_pack"), dict):
-        packed_text, cp_err = _build_opt_in_context_pack(cwd, task["context_pack"])
+        packed_text, cp_err = _build_opt_in_context_pack(
+            cwd, task["context_pack"], allowed_paths=allowed_paths, is_open_track=is_open_track
+        )
+        # Post-pack DLP gate (fail-closed): scan packed text for secrets and block on
+        # sensitive filename requests BEFORE any worker invocation. Do NOT run
+        # SENSITIVE_FILENAME_RE on packed_text prose body (rule text may mention
+        # dotenv filenames); only _scan_text_for_secrets for token patterns here.
+        if packed_text is not None:
+            hit_secret = _scan_text_for_secrets(packed_text)
+            if hit_secret:
+                return {
+                    "id": task_id,
+                    "status": "blocked_sensitive_content",
+                    "model_used": current_model,
+                    "fallback_used": fallback_used,
+                    "attempts": 0,
+                    "elapsed_s": 0.0,
+                    "verify_ok": None,
+                    "output": "",
+                    "cost": 0.0,
+                    "error": f"Secret pattern ({hit_secret}) detected in context pack. Handle directly in agy/claude.",
+                    "context_pack_error": cp_err,
+                }
+        if cp_err and cp_err.lower().startswith("sensitive filename"):
+            return {
+                "id": task_id,
+                "status": "blocked_sensitive_content",
+                "model_used": current_model,
+                "fallback_used": fallback_used,
+                "attempts": 0,
+                "elapsed_s": 0.0,
+                "verify_ok": None,
+                "output": "",
+                "cost": 0.0,
+                "error": cp_err,
+                "context_pack_error": cp_err,
+            }
         if packed_text:
             prefix_parts.append(f"[CONTEXT_PACK]\n{packed_text}\n\n")
         elif cp_err:
@@ -1155,8 +1328,11 @@ def execute_task(
     verify_ok: bool | None = None
     verify_output: str | None = None
     verify_log_path: str | None = None
+    last_chg_mismatch: dict[str, Any] | None = None
+    chg_correction_used = 0
+    effective_max_retries = max_retries
 
-    while attempts <= max_retries:
+    while attempts <= effective_max_retries:
         attempts += 1
         res = run_opencode_once(
             opencode_bin=opencode_bin,
@@ -1195,6 +1371,8 @@ def execute_task(
                 "cost": total_cost,
                 "error": res["error"],
             }
+            if res.get("tool_trace"):
+                payload["tool_trace"] = list(res["tool_trace"])
             if context_pack_error:
                 payload["context_pack_error"] = context_pack_error
             return _attach_telemetry(
@@ -1255,6 +1433,52 @@ def execute_task(
                     max_inline_output=max_inline_output,
                     changed_files=changed_files,
                 )
+        # Wave 2: code-level CHG vs actual git diff verification gate.
+        if compact_enabled:
+            _chg_fields = parse_a2a_compact(res["output"]).get("compact_fields", {})
+            if _chg_fields.get("ST") == "OK" and _git_head_sha(cwd) != "NO_GIT":
+                chg_mismatch = _check_chg_mismatch(_chg_fields.get("CHG", ""), changed_files)
+                last_chg_mismatch = chg_mismatch
+                strict = bool(task.get("strict_chg_verify"))
+                if chg_mismatch is not None:
+                    correction_allowed = attempts <= effective_max_retries or (strict and chg_correction_used < 1)
+                    if correction_allowed:
+                        if attempts > effective_max_retries:
+                            effective_max_retries = attempts
+                        chg_correction_used += 1
+                        active_prompt = (
+                            f"{prompt}\n\nCHG mismatch vs actual git diff:\n"
+                            f"reported={chg_mismatch['reported']} actual={chg_mismatch['actual']}\n"
+                            f"unreported={chg_mismatch['unreported']} unverified={chg_mismatch['unverified']}\n\n"
+                            "Update the code so the CHG field matches the actual git diff, or report CHG:none "
+                            "if no files changed. Re-emit the full A2A-COMPACT reply."
+                        )
+                        continue
+                    if strict:
+                        payload = {
+                            "id": task_id,
+                            "status": "chg_mismatch",
+                            "model_used": current_model,
+                            "fallback_used": fallback_used,
+                            "attempts": attempts,
+                            "elapsed_s": total_elapsed,
+                            "verify_ok": verify_ok,
+                            "output": res["output"],
+                            "cost": total_cost,
+                            "chg_mismatch": chg_mismatch,
+                            "error": "Reported CHG does not match actual git diff (strict_chg_verify).",
+                        }
+                        if context_pack_error:
+                            payload["context_pack_error"] = context_pack_error
+                        return _attach_telemetry(
+                            payload,
+                            total_tokens,
+                            compact_enabled,
+                            artifact_dir=artifact_dir,
+                            max_inline_output=max_inline_output,
+                            changed_files=changed_files,
+                        )
+                    # Default backward-compatible mode: keep status='ok', attach field at end.
         if verify_cmd:
             verify_ok, verify_output, raw_verify = run_verify_detailed(
                 str(verify_cmd), cwd=cwd, timeout_s=timeout_s
@@ -1298,6 +1522,31 @@ def execute_task(
         break
 
     final_changed = sorted(_git_dirty_paths(cwd) - before_dirty)
+    # Strict CHG verification unresolved after the correction retry -> fail closed.
+    if task.get("strict_chg_verify") and last_chg_mismatch is not None:
+        payload = {
+            "id": task_id,
+            "status": "chg_mismatch",
+            "model_used": current_model,
+            "fallback_used": fallback_used,
+            "attempts": attempts,
+            "elapsed_s": total_elapsed,
+            "verify_ok": verify_ok,
+            "output": last_res.get("output", ""),
+            "cost": total_cost,
+            "chg_mismatch": last_chg_mismatch,
+            "error": "Reported CHG does not match actual git diff (strict_chg_verify).",
+        }
+        if context_pack_error:
+            payload["context_pack_error"] = context_pack_error
+        return _attach_telemetry(
+            payload,
+            total_tokens,
+            compact_enabled,
+            artifact_dir=artifact_dir,
+            max_inline_output=max_inline_output,
+            changed_files=final_changed,
+        )
     payload = {
         "id": task_id,
         "status": "ok",
@@ -1311,6 +1560,8 @@ def execute_task(
     }
     if context_pack_error:
         payload["context_pack_error"] = context_pack_error
+    if last_chg_mismatch is not None:
+        payload["chg_mismatch"] = last_chg_mismatch
     return _attach_telemetry(
         payload,
         total_tokens,
