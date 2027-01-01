@@ -4,7 +4,7 @@
     anonymizes user home paths, and runs a zero-PII & zero-secret audit.
 #>
 param(
-    [string]$ToolsRoot = "D:\orca-tools",
+    [string]$ToolsRoot = "D:\Orca\orca-tools",
     [switch]$DryRun,
     [switch]$AuditOnly
 )
