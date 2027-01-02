@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from .compact_wire import A2A_COMPACT_PREFIX, _accumulate_tokens
+from .contract import render_contract
 from .dlp_guard import _scan_text_for_secrets
+from .proc_tree import kill_process_tree
 from .telemetry import DEFAULT_TIMEOUT_LOG, build_opencode_env, record_timeout_incident
 
 DEFAULT_IDLE_TIMEOUT_S = 240
@@ -33,24 +35,6 @@ def resolve_idle_timeout_s(
     if val <= 0:
         raise ValueError(f"idle_timeout_s must be > 0, got {raw!r}")
     return val
-
-
-def kill_process_tree(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        return
-    if os.name == "nt":
-        subprocess.run(
-            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        )
-    else:
-        proc.kill()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
 
 
 def resolve_opencode_bin() -> str:
@@ -85,6 +69,7 @@ def build_initial_prompt(
         prefix_parts.append("[ENV] Windows 11, PowerShell 7 (use native Windows paths directly; do NOT probe Linux paths).\n\n")
     if compact_enabled and f"T:{task_id}" not in prompt and f"[TASK_ID] {task_id}" not in prompt:
         prefix_parts.append(f"[TASK_ID] {task_id}\n\n")
+    prefix_parts.append(render_contract(task))
 
     context_pack_error: str | None = None
     if isinstance(task.get("context_pack"), dict):

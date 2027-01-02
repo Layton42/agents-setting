@@ -6,7 +6,9 @@
 
 ## 1. 단일 출처와 최소 상시 프롬프트
 
-`AGENTS.md`와 `CLAUDE.md` 양쪽에 라우팅 규칙을 복붙하면 불일치가 생기고 매 턴 토큰을 낭비합니다. 전체 오케스트레이션·라우팅·쿼터·`A2A-COMPACT` 규칙은 `orchestration-routing.md`와 `A2A-COMPACT.md` 한 곳에만 두고 진입 문서에는 1줄 포인터만 남겼습니다.
+`AGENTS.md`와 `CLAUDE.md` 양쪽에 라우팅 규칙을 복붙하면 불일치가 생기고 매 턴 토큰을 낭비합니다. 전체 규칙은 공용 참조 문서에 두고 진입 문서에는 짧은 포인터만 남겼습니다. `orchestration-routing.md`에는 모든 위임에 필요한 내용(위임 기준, 민감도 제한, 금지 사항, 쿼터)을 두고, 여기서 `orchestration-free-workers.md`나 `orchestration-paid-workers.md`(COS-GUARD, `A2A-COMPACT`)로 안내합니다. `A2A-COMPACT.md`는 프로토콜만 따로 정리한 참조 문서입니다.
+
+라우팅 문서는 2027-01-02에 용도별로 나눴습니다. 전에는 어떤 위임이든 14,939자를 모두 읽었지만, 이제 무료 워커는 9,088자(-39%), 유료 워커는 11,156자(-25%)만 읽습니다. 문장을 더 압축하는 방법은 절감이 적고 금지 사항과 예외가 흐려질 위험이 있어 택하지 않았습니다. 이런 안전 규칙은 가장 먼저 읽는 문서에 남겨 두었습니다.
 
 Antigravity 상시 로드(`always_on`) 규칙은 4개 파일 74줄에서 2개 파일 40줄(-45.9%)로 줄였습니다(`AGENTS.md` 12줄, `core-windows.md` 28줄). 상황별 규칙(`cos-guard-verify.md`, `free-worker-routing.md`, `visual-verification.md`)은 `trigger: model_decision`으로, 전문 스킬은 `skill-catalog/SKILL.md` 온디맨드 인덱스로 분리했습니다.
 
@@ -32,8 +34,8 @@ Antigravity 상시 로드(`always_on`) 규칙은 4개 파일 74줄에서 2개 �
 
 `run-opencode-batch.py`는 로컬 LiteLLM 허용 모델 6종, DLP 시크릿 차단, OpenRouter 유료 과금 차단(`key_usage_usd > 0` 시 `exit 3`), `verify_cmd` 우선 검증을 코드로 강제합니다.
 
-Stage 2에서 1,904줄 단일 파일을 450줄 이하 진입점과 `orca_batch/` 모듈(`dlp_guard.py`, `compact_wire.py`, `checkpoint.py`, `telemetry.py`, `worker_proc.py`)로 분리하고 3개 런타임 몽키패치를 제거했습니다. `wall`/`idle`/`provider` 타임아웃 중단 시 `timeout-incidents.jsonl`에 구조화 기록을 남기고 `report-timeouts.py` 또는 `--report-timeouts`로 원인 집계를 출력합니다.
+Stage 2에서 1,904줄 단일 파일을 450줄 이하 진입점과 `orca_batch/` 모듈(`dlp_guard.py`, `compact_wire.py`, `checkpoint.py`, `telemetry.py`, `worker_proc.py`)로 분리하고 3개 런타임 몽키패치를 제거했습니다. 이후 `contract.py`(계약 문법 검사), `preflight.py`(실행 전 점검), `proc_tree.py`(프로세스 트리 정리)를 추가했습니다. `wall`/`idle`/`provider` 타임아웃 중단 시 `timeout-incidents.jsonl`에 구조화 기록을 남기고 `report-timeouts.py` 또는 `--report-timeouts`로 원인 집계를 출력합니다.
 
 ## 5. AI 영구 삭제 권한 없는 임시파일 안전 격리
 
-AI 셸의 모든 영구 삭제 금지(`rm`, `Remove-Item`, `git rm`, 코드 내 삭제)는 100% 유지합니다. 제어된 임시 출력은 `%USERPROFILE%\AppData\Local\Temp\agent-tmp\`로 모으고, AI는 `node "D:\orca-tools\safe-trash-temp.mjs" "<path>"` 단일 리터럴 호출로만 격리할 수 있습니다. 스크립트는 하드코딩된 `os.homedir()` 허용 루트만 인정하며 심볼릭 링크·NTFS 정션·`.git`·`.env`·`secrets`·루트 삭제·상한 초과(>100개, >50MB)를 차단하고 `D:\orca-tools\_trash\<YYYYMMDD>\`로 이동 후 감사 로그를 남깁니다. 7일 경과 파일 정리는 OS 작업 스케줄러(`purge-expired-temp.ps1`)가 수행합니다.
+AI 셸의 모든 영구 삭제 금지(`rm`, `Remove-Item`, `git rm`, 코드 내 삭제)는 100% 유지합니다. 제어된 임시 출력은 `%USERPROFILE%\AppData\Local\Temp\agent-tmp\`로 모으고, AI는 `node "D:\Orca\orca-tools\safe-trash-temp.mjs" "<path>"` 단일 리터럴 호출로만 격리할 수 있습니다. 스크립트는 하드코딩된 `os.homedir()` 허용 루트만 인정하며 심볼릭 링크·NTFS 정션·`.git`·`.env`·`secrets`·루트 삭제·상한 초과(>100개, >50MB)를 차단하고 `D:\Orca\orca-tools\_trash\<YYYYMMDD>\`로 이동 후 감사 로그를 남깁니다. 7일 경과 파일 정리는 OS 작업 스케줄러(`purge-expired-temp.ps1`)가 수행합니다.

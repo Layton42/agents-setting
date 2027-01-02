@@ -10,7 +10,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-DEFAULT_TIMEOUT_LOG = Path(r"D:\orca-tools\litellm-free\logs\timeout-incidents.jsonl")
+DEFAULT_TIMEOUT_LOG = Path(r"D:\Orca\orca-tools\litellm-free\logs\timeout-incidents.jsonl")
 _TRACE_TOOL_RE = re.compile(r"^\+\d+s\s+([^\s(]+)")
 
 

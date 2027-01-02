@@ -3,7 +3,7 @@
     OS-level TTL auto-purge for managed temp quarantine and agent-tmp folders.
 .DESCRIPTION
     Permanently deletes items older than -MaxAgeDays (default 7) ONLY inside:
-      1) D:\orca-tools\_trash
+      1) D:\Orca\orca-tools\_trash
       2) %USERPROFILE%\AppData\Local\Temp\agent-tmp
     Never deletes root directories themselves and skips all symlinks / NTFS junctions / reparse points.
 #>
@@ -23,11 +23,11 @@ $homeDir = [Environment]::GetFolderPath("UserProfile")
 if (-not $homeDir) { $homeDir = $env:USERPROFILE }
 
 $roots = @(
-    "D:\orca-tools\_trash",
+    "D:\Orca\orca-tools\_trash",
     (Join-Path $homeDir "AppData\Local\Temp\agent-tmp")
 )
 $cutoff = (Get-Date).AddDays(-$MaxAgeDays)
-$logPath = "D:\orca-tools\logs\temp-ttl-purge.jsonl"
+$logPath = "D:\Orca\orca-tools\logs\temp-ttl-purge.jsonl"
 
 function Test-IsReparsePoint {
     param([System.IO.FileSystemInfo]$Item)

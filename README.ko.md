@@ -17,7 +17,7 @@ Windows 11에서 Orca, Antigravity(`agy`), Claude Code, OpenCode 2를 일관된 
 | `orca-setup/A2A-COMPACT.md` | `%USERPROFILE%\.agents\docs\A2A-COMPACT.md` | reference | 내부 에이전트 통신 프로토콜 |
 | `orca-setup/scripts/apply-setup.ps1` | 저장소에서 실행 | script | 기존 파일 자동 백업 후 `orca-setup/` 적용 |
 | `scripts/export-from-local.ps1` | 저장소에서 실행 | script | 로컬 설정·도구 비식별 내보내기 및 PII/시크릿 자동 감사 |
-| `extras/` | 필요 시 `D:\orca-tools\` 복사 | optional | 배치 러너, `pack-context.py`, 타임아웃 리포트, 라우팅, `cos-guard`, 임시파일 안전 격리, `visual_diff.py` |
+| `extras/` | 필요 시 `D:\Orca\orca-tools\` 복사 | optional | 배치 러너, `pack-context.py`, 타임아웃 리포트, 라우팅, `cos-guard`, 임시파일 안전 격리, `visual_diff.py` |
 
 설계 근거와 실측 수치는 [WHY.ko.md](./WHY.ko.md)([English](./WHY.md)), 선택형 도구는 [extras/README.md](./extras/README.md)에 정리되어 있습니다.
 

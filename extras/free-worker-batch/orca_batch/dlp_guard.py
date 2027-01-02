@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .contract import contract_text
+
 ALLOWED_MODELS = {
     "litellm-free/worker-flint",
     "litellm-free/worker-glm",
@@ -30,8 +32,8 @@ DEFAULT_FALLBACKS = {
     "litellm-free/worker-open-vision": "litellm-free/worker-vision",
 }
 
-ZDR_ONLY_PATHS_FILE = Path(r"D:\orca-tools\zdr-only-paths.txt")
-QUOTA_SCRIPT = r"D:\orca-tools\check-openrouter-quota.ps1"
+ZDR_ONLY_PATHS_FILE = Path(r"D:\Orca\orca-tools\zdr-only-paths.txt")
+QUOTA_SCRIPT = r"D:\Orca\orca-tools\check-openrouter-quota.ps1"
 
 SECRET_PATTERNS = [
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z\-_]{35}")),
@@ -112,9 +114,10 @@ def validate_tasks_sensitivity(
         model = str(t.get("model") or "litellm-free/worker-flint")
         fb = t.get("fallback_model")
         is_open = (model in OPEN_TRACK_MODELS) or (fb in OPEN_TRACK_MODELS)
-        prompt = str(t.get("prompt") or "")
+        # `deny` may name a sensitive file in order to forbid it, so only its secrets are checked.
+        prompt = f"{t.get('prompt') or ''}\n{contract_text(t, include_deny=False)}"
 
-        hit_secret = _scan_text_for_secrets(prompt)
+        hit_secret = _scan_text_for_secrets(f"{prompt}\n{contract_text(t)}")
         if hit_secret:
             return {
                 "status": "blocked_sensitive_content",

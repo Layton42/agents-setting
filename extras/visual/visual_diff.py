@@ -5,13 +5,13 @@ Dependencies: Pillow (PIL), numpy (no OpenCV required).
 
 Examples:
   # 1) Before/After + Diff Heatmap (+ optional zoomed change crop)
-  python D:/orca-tools/visual_diff.py diff --before before.png --after after.png --out review.png --crop
+  python D:/Orca/orca-tools/visual_diff.py diff --before before.png --after after.png --out review.png --crop
 
   # 2) Multi-view Contact Sheet (labels optional; defaults to filename stem)
-  python D:/orca-tools/visual_diff.py sheet --images Desktop=desk.png Mobile=mob.png Dark=dark.png --out sheet.png
+  python D:/Orca/orca-tools/visual_diff.py sheet --images Desktop=desk.png Mobile=mob.png Dark=dark.png --out sheet.png
 
   # 3) Rendered color vs. brand hex (add --box X0 Y0 X1 Y1 to measure one area)
-  python D:/orca-tools/visual_diff.py color --image render.png --target D97757
+  python D:/Orca/orca-tools/visual_diff.py color --image render.png --target D97757
 """
 
 from __future__ import annotations

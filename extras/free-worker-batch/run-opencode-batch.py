@@ -25,6 +25,7 @@ if _SCRIPT_DIR not in sys.path:
 from orca_batch.checkpoint import (
     BatchCheckpointStore,
     _build_opt_in_context_pack,
+    _git_changed_paths,
     _git_dirty_paths,
     _git_head_sha,
     compute_paths_state_hash,
@@ -40,11 +41,14 @@ from orca_batch.compact_wire import (
     _check_chg_mismatch,
     _out_of_scope_paths,
     _parse_chg_paths,
+    build_report_retry_prompt,
     parse_a2a_compact,
+    resolve_strict_chg,
     run_verify,
     run_verify_detailed,
     summarize_verify_failure,
 )
+from orca_batch.contract import validate_contracts
 from orca_batch.dlp_guard import (
     ALLOWED_MODELS,
     DEFAULT_FALLBACKS,
@@ -60,6 +64,7 @@ from orca_batch.dlp_guard import (
     load_zdr_only_paths,
     validate_tasks_sensitivity as _validate_tasks_sensitivity_impl,
 )
+from orca_batch.preflight import run_preflight_gate
 from orca_batch.telemetry import (
     DEFAULT_AM_SETTLE_S,
     DEFAULT_ARTIFACT_DIR,
@@ -126,6 +131,7 @@ def execute_task(
     verify_cmd = task.get("verify_cmd")
     max_retries = min(max(0, int(task.get("max_retries", 1 if verify_cmd else 0))), HARD_MAX_VERIFY_RETRIES)
     compact_enabled = compact if task.get("compact") is None else bool(task.get("compact"))
+    strict_chg = resolve_strict_chg(task)
 
     fallback_model = task.get("fallback_model")
     if fallback_model is None and allow_fallback:
@@ -160,13 +166,24 @@ def execute_task(
             out.update(_ACTUAL_MODEL_TRACKER.finish(tok_am, start_am, settle_s=eff_settle, log_dir=audit_log_dir))
         return out
 
-    before_dirty = _git_dirty_paths(cwd)
+    def stop(status: str, error: str, changed: list[str], **extra: Any) -> dict[str, Any]:
+        if report_retries and "report_retries" not in extra:
+            extra["report_retries"] = report_retries
+        return finalize({
+            "id": task_id, "status": status, "model_used": current_model, "fallback_used": fallback_used,
+            "attempts": attempts, "elapsed_s": total_elapsed, "verify_ok": verify_ok,
+            "output": last_res.get("output", ""), "cost": total_cost, "error": error, **extra,
+        }, changed, total_tokens)
+
+    before_dirty, before_head = _git_dirty_paths(cwd), _git_head_sha(cwd)
     active_prompt, attempts, total_elapsed, total_cost = prompt, 0, 0.0, 0.0
     total_tokens: dict[str, Any] = {}
     last_res: dict[str, Any] = {}
     verify_ok: bool | None = None
     last_chg_mismatch: dict[str, Any] | None = None
-    chg_correction_used, effective_max_retries = 0, max_retries
+    chg_correction_used, report_retries, effective_max_retries = 0, 0, max_retries
+    compact_st: str | None = None
+    chg_error = "Reported CHG does not match actual git diff (strict_chg_verify)."
     worker_env = build_opencode_env(task_id=task_id, worktree=Path(cwd).name if cwd else None)
 
     try:
@@ -183,7 +200,7 @@ def execute_task(
             if isinstance(res.get("tokens"), dict):
                 _accumulate_tokens(total_tokens, res["tokens"])
             last_res = res
-            changed_files = sorted(_git_dirty_paths(cwd) - before_dirty)
+            changed_files = _git_changed_paths(cwd, before_dirty, before_head)
 
             if not res["ok"]:
                 if res["reason"] == "timeout" and fallback_model and not fallback_used:
@@ -227,24 +244,28 @@ def execute_task(
                         "error": f"Modified/created files outside allowed_paths: {', '.join(bad_paths)}",
                     }, changed_files, total_tokens)
 
+            last_chg_mismatch = None
             if compact_enabled:
-                fields = parse_a2a_compact(res["output"]).get("compact_fields", {})
+                parsed = parse_a2a_compact(res["output"])
+                fields = parsed["compact_fields"]
                 compact_st = fields.get("ST")
                 if compact_st in A2A_HALT_STATUSES:
-                    return finalize({
-                        "id": task_id, "status": compact_st.lower(), "model_used": current_model, "fallback_used": fallback_used,
-                        "attempts": attempts, "elapsed_s": total_elapsed, "verify_ok": verify_ok,
-                        "output": res["output"], "cost": total_cost, "error": f"Worker halted with ST:{compact_st}",
-                    }, changed_files, total_tokens)
+                    return stop(compact_st.lower(), f"Worker halted with ST:{compact_st}", changed_files)
+                if not parsed["compact_ok"]:
+                    missing = parsed["compact_missing"]
+                    if report_retries:
+                        return stop("report_malformed", f"Report still invalid after one re-request: {', '.join(missing)}", changed_files, report_retries=1)
+                    # Costs one extra call but no verify retry.
+                    _write_artifact_log(artifact_dir, task_id, "-malformed", f"missing: {', '.join(missing)}\n{res['output']}")
+                    report_retries, effective_max_retries = 1, effective_max_retries + 1
+                    active_prompt = build_report_retry_prompt(task_id, res["output"], missing, changed_files)
+                    continue
                 if compact_st == "OK" and _git_head_sha(cwd) != "NO_GIT":
-                    chg_mismatch = _check_chg_mismatch(fields.get("CHG", ""), changed_files)
+                    chg_mismatch = _check_chg_mismatch(fields.get("CHG", ""), changed_files, before_dirty)
                     last_chg_mismatch = chg_mismatch
-                    strict = bool(task.get("strict_chg_verify"))
                     if chg_mismatch is not None:
-                        if attempts <= effective_max_retries or (strict and chg_correction_used < 1):
-                            if attempts > effective_max_retries:
-                                effective_max_retries = attempts
-                            chg_correction_used += 1
+                        if chg_correction_used < 1 and (strict_chg or max_retries > 0):
+                            chg_correction_used, effective_max_retries = 1, effective_max_retries + 1
                             active_prompt = (
                                 f"{prompt}\n\nCHG mismatch vs actual git diff:\n"
                                 f"reported={chg_mismatch['reported']} actual={chg_mismatch['actual']}\n"
@@ -252,38 +273,26 @@ def execute_task(
                                 "Update the code so the CHG field matches the actual git diff, or report CHG:none if no files changed. Re-emit the full A2A-COMPACT reply."
                             )
                             continue
-                        if strict:
-                            return finalize({
-                                "id": task_id, "status": "chg_mismatch", "model_used": current_model, "fallback_used": fallback_used,
-                                "attempts": attempts, "elapsed_s": total_elapsed, "verify_ok": verify_ok, "output": res["output"],
-                                "cost": total_cost, "chg_mismatch": chg_mismatch, "error": "Reported CHG does not match actual git diff (strict_chg_verify).",
-                            }, changed_files, total_tokens)
+                        if strict_chg:
+                            return stop("chg_mismatch", chg_error, changed_files, chg_mismatch=chg_mismatch)
 
             if verify_cmd:
                 verify_ok, verify_output, raw_verify = run_verify_detailed(str(verify_cmd), cwd=cwd, timeout_s=timeout_s)
                 if verify_ok:
                     break
                 verify_log_path = _write_artifact_log(artifact_dir, task_id, f"-attempt{attempts}-verify", raw_verify)
-                if attempts <= max_retries:
+                if attempts - report_retries - chg_correction_used <= max_retries:
                     active_prompt = f"{prompt}\n\nPrevious attempt failed verification (`{verify_cmd}`):\n{verify_output}\n\nFix the failure and verify."
                     continue
-                payload = {
-                    "id": task_id, "status": "fallback_required", "model_used": current_model, "fallback_used": fallback_used,
-                    "attempts": attempts, "elapsed_s": total_elapsed, "verify_ok": False, "verify_output": verify_output,
-                    "output": res["output"], "cost": total_cost, "error": f"Verification failed after {attempts} attempts",
-                }
-                if verify_log_path:
-                    payload["verify_log_path"] = verify_log_path
-                return finalize(payload, changed_files, total_tokens)
+                extra = {"verify_log_path": verify_log_path} if verify_log_path else {}
+                return stop("fallback_required", f"Verification failed after {attempts} attempts", changed_files, verify_output=verify_output, **extra)
             break
 
-        final_changed = sorted(_git_dirty_paths(cwd) - before_dirty)
-        if task.get("strict_chg_verify") and last_chg_mismatch is not None:
-            return finalize({
-                "id": task_id, "status": "chg_mismatch", "model_used": current_model, "fallback_used": fallback_used,
-                "attempts": attempts, "elapsed_s": total_elapsed, "verify_ok": verify_ok, "output": last_res.get("output", ""),
-                "cost": total_cost, "chg_mismatch": last_chg_mismatch, "error": "Reported CHG does not match actual git diff (strict_chg_verify).",
-            }, final_changed, total_tokens)
+        final_changed = _git_changed_paths(cwd, before_dirty, before_head)
+        if strict_chg and last_chg_mismatch is not None:
+            return stop("chg_mismatch", chg_error, final_changed, chg_mismatch=last_chg_mismatch)
+        if compact_st == "FAIL" and not verify_cmd:
+            return stop("worker_failed", "Worker reported ST:FAIL and no verify_cmd was set to check it.", final_changed)
         payload = {
             "id": task_id, "status": "ok", "model_used": current_model, "fallback_used": fallback_used,
             "attempts": attempts, "elapsed_s": total_elapsed, "verify_ok": verify_ok,
@@ -291,6 +300,8 @@ def execute_task(
         }
         if last_chg_mismatch is not None:
             payload["chg_mismatch"] = last_chg_mismatch
+        if report_retries:
+            payload["report_retries"] = report_retries
         return finalize(payload, final_changed, total_tokens)
     except Exception:
         if tok_am is not None:
@@ -350,9 +361,14 @@ def main() -> int:
             print(json.dumps({"status": "error", "error": f"Disallowed fallback_model: {fb}", "allowed": sorted(ALLOWED_MODELS)}))
             return 1
 
+    contract_errors = validate_contracts(tasks)
+    if contract_errors:
+        print(json.dumps({"status": "invalid_contract", "errors": contract_errors}))
+        return 1
+
     dlp_block = validate_tasks_sensitivity(tasks)
     if dlp_block is not None:
-        print(json.dumps(dlp_block, ensure_ascii=False))
+        print(json.dumps(dlp_block))
         return 1
 
     allow_fallback, compact_default = not args.no_fallback, not args.no_compact
@@ -386,30 +402,35 @@ def main() -> int:
             quota_data["or_exhausted_bypassed"] = True
         elif quota_code != 0:
             status_map = {3: "paid_usage_detected", 2: "fallback_required", 1: "quota_error"}
-            print(json.dumps({"status": status_map.get(quota_code, "quota_error"), "quota": quota_data}, ensure_ascii=False))
+            print(json.dumps({"status": status_map.get(quota_code, "quota_error"), "quota": quota_data}))
             return quota_code
 
-        opencode_bin = resolve_opencode_bin()
-        max_workers = min(max(1, args.max_parallel), HARD_MAX_PARALLEL, len(pending_indices))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-            future_map = {
-                pool.submit(
-                    execute_task, opencode_bin, tasks[idx], args.timeout, args.max_429_retries,
-                    allow_fallback, compact_default, artifact_dir, max_inline_output, idle_timeout_default,
-                ): idx
-                for idx in pending_indices
-            }
-            for fut in concurrent.futures.as_completed(future_map):
-                idx = future_map[fut]
-                res = fut.result()
-                results[idx] = res
-                if checkpoint_store is not None:
-                    task_compact = compact_default if tasks[idx].get("compact") is None else bool(tasks[idx].get("compact"))
-                    try:
-                        checkpoint_store.record(tasks[idx], task_compact, res)
-                    except OSError:
-                        if args.state_file:
-                            raise
+        def record_cp(idx: int, res: dict[str, Any]) -> None:
+            if checkpoint_store is None:
+                return
+            try:
+                checkpoint_store.record(tasks[idx], compact_default if tasks[idx].get("compact") is None else bool(tasks[idx].get("compact")), res)
+            except OSError:
+                if args.state_file:
+                    raise
+
+        for idx, blocked in run_preflight_gate([(i, tasks[i]) for i in pending_indices], args.timeout).items():
+            results[idx] = blocked
+            pending_indices.remove(idx)
+            record_cp(idx, blocked)
+
+        if pending_indices:
+            opencode_bin = resolve_opencode_bin()
+            max_workers = min(max(1, args.max_parallel), HARD_MAX_PARALLEL, len(pending_indices))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                future_map = {
+                    pool.submit(execute_task, opencode_bin, tasks[idx], args.timeout, args.max_429_retries, allow_fallback, compact_default, artifact_dir, max_inline_output, idle_timeout_default): idx
+                    for idx in pending_indices
+                }
+                for fut in concurrent.futures.as_completed(future_map):
+                    idx = future_map[fut]
+                    results[idx] = fut.result()
+                    record_cp(idx, results[idx])
 
     any_fallback = any(r.get("status") == "fallback_required" for r in results)
     any_failed = any(r.get("status") not in ("ok", "fallback_required") for r in results)
@@ -420,7 +441,7 @@ def main() -> int:
         "quota": {"remaining": quota_data.get("remaining"), "key_usage_usd": quota_data.get("key_usage_usd")},
         "results": results,
     }
-    print(json.dumps(refine_payload_actual_models(summary), ensure_ascii=False))
+    print(json.dumps(refine_payload_actual_models(summary)))  # ASCII: a cp949 pipe cannot encode worker text
     return exit_code
 
 

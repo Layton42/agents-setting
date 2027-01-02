@@ -3,8 +3,8 @@
  * Safe fail-closed temporary file quarantine utility.
  *
  * Moves (never permanently deletes) allowlisted temporary files/subfolders into
- * D:\orca-tools\_trash\<YYYYMMDD>\ and appends a JSONL audit record to
- * D:\orca-tools\logs\safe-trash.jsonl.
+ * D:\Orca\orca-tools\_trash\<YYYYMMDD>\ and appends a JSONL audit record to
+ * D:\Orca\orca-tools\logs\safe-trash.jsonl.
  */
 
 import crypto from "node:crypto";
@@ -13,8 +13,8 @@ import os from "node:os";
 import path from "node:path";
 
 const HOME = os.homedir();
-const TRASH_BASE = path.resolve("D:\\orca-tools\\_trash");
-const AUDIT_LOG = path.resolve("D:\\orca-tools\\logs\\safe-trash.jsonl");
+const TRASH_BASE = path.resolve("D:\\Orca\\orca-tools\\_trash");
+const AUDIT_LOG = path.resolve("D:\\Orca\\orca-tools\\logs\\safe-trash.jsonl");
 const EXPLICIT_DENY_ROOTS = [path.resolve("D:\\Orca\\workspaces\\Temp")];
 
 const MAX_FILES = 100;
@@ -329,7 +329,7 @@ function main() {
   }
 
   if (targets.length === 0) {
-    throw new Error("Usage: node D:\\orca-tools\\safe-trash-temp.mjs [--dry-run] <absolute-temp-path> [...]");
+    throw new Error("Usage: node D:\\Orca\\orca-tools\\safe-trash-temp.mjs [--dry-run] <absolute-temp-path> [...]");
   }
 
   // Validate ALL arguments fail-closed before touching the filesystem.

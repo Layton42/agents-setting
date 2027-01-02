@@ -13,7 +13,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$purgeScript = "D:\orca-tools\purge-expired-temp.ps1"
+$purgeScript = "D:\Orca\orca-tools\purge-expired-temp.ps1"
 if (-not (Test-Path -LiteralPath $purgeScript)) {
     throw "Required purge script not found: $purgeScript"
 }
@@ -57,7 +57,7 @@ Register-ScheduledTask `
     -Trigger $triggers `
     -Settings $settings `
     -Principal $principal `
-    -Description "Purges >${MaxAgeDays}-day expired items under D:\orca-tools\_trash and %USERPROFILE%\AppData\Local\Temp\agent-tmp" `
+    -Description "Purges >${MaxAgeDays}-day expired items under D:\Orca\orca-tools\_trash and %USERPROFILE%\AppData\Local\Temp\agent-tmp" `
     -Force | Out-Null
 
 $reg = Get-ScheduledTask -TaskName $TaskName
