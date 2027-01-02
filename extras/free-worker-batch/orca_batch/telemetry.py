@@ -14,7 +14,7 @@ from typing import Any
 from .compact_wire import parse_a2a_compact
 
 KST = timezone(timedelta(hours=9))
-DEFAULT_AUDIT_LOG_DIR = Path(r"D:\orca-tools\litellm-free\logs")
+DEFAULT_AUDIT_LOG_DIR = Path(r"D:\Orca\orca-tools\litellm-free\logs")
 DEFAULT_ARTIFACT_DIR = DEFAULT_AUDIT_LOG_DIR / "batch-outputs"
 DEFAULT_TIMEOUT_LOG = DEFAULT_AUDIT_LOG_DIR / "timeout-incidents.jsonl"
 DEFAULT_OPENCODE_CFG = Path.home() / ".config" / "opencode" / "opencode.json"

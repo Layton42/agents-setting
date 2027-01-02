@@ -14,14 +14,38 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from .compact_wire import normalize_rel_path, resolve_strict_chg
+from .contract import CONTRACT_KEYS, has_contract
 from .dlp_guard import SENSITIVE_FILENAME_RE
 
 KST = timezone(timedelta(hours=9))
 
 
+def _normalize_git_path(raw: str) -> str:
+    return normalize_rel_path(raw)
+
+
+def _git_changed_paths(cwd: str, before_dirty: set[str], before_head: str) -> list[str]:
+    """Paths changed since the snapshot, including edits the worker committed itself."""
+    changed = _git_dirty_paths(cwd) - before_dirty
+    if before_head != "NO_GIT" and _git_head_sha(cwd) != before_head:
+        res = subprocess.run(
+            ["git", "-c", "core.quotePath=false", "diff", "--name-only", before_head, "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        changed |= {_normalize_git_path(ln) for ln in (res.stdout or "").splitlines() if ln.strip()}
+    return sorted(changed)
+
+
 def _git_dirty_paths(cwd: str) -> set[str]:
+    # quotePath=false keeps non-ASCII names readable; "all" lists files inside new directories.
     res = subprocess.run(
-        ["git", "status", "--porcelain"],
+        ["git", "-c", "core.quotePath=false", "status", "--porcelain", "--untracked-files=all"],
         cwd=cwd,
         capture_output=True,
         text=True,
@@ -38,7 +62,7 @@ def _git_dirty_paths(cwd: str) -> set[str]:
         raw = ln[3:].strip()
         if " -> " in raw:
             raw = raw.split(" -> ")[-1].strip()
-        out.add(raw.strip('"').replace("\\", "/").lstrip("./").rstrip("/"))
+        out.add(_normalize_git_path(raw))
     return out
 
 
@@ -69,11 +93,14 @@ def compute_task_input_hash(task: dict[str, Any], compact_enabled: bool) -> str:
         "prompt": str(task.get("prompt") or "").strip(),
         "allowed_paths": sorted(str(x) for x in (task.get("allowed_paths") or [])),
         "verify_cmd": task.get("verify_cmd"),
+        "preflight_cmd": task.get("preflight_cmd"),
         "files": [str(x) for x in (task.get("files") or [])],
         "compact_enabled": bool(compact_enabled),
         "context_pack": task.get("context_pack"),
         "git_head": _git_head_sha(cwd),
     }
+    if has_contract(task):
+        payload["contract"] = {k: task.get(k) for k in CONTRACT_KEYS}
     blob = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
 
@@ -82,7 +109,7 @@ def compute_paths_state_hash(cwd: str, paths: list[str]) -> str:
     root = Path(cwd)
     h = hashlib.sha256()
     normed = sorted({
-        str(p).strip().replace("\\", "/").lstrip("./").rstrip("/")
+        normalize_rel_path(str(p))
         for p in paths
         if str(p).strip()
     })
@@ -157,6 +184,8 @@ class BatchCheckpointStore:
             if entry.get("post_state_hash") != current_post:
                 return None
             cached_res = dict(entry.get("result") or {})
+            if cached_res.get("chg_mismatch") and resolve_strict_chg(task):
+                return None
         cached_res["id"] = task_id
         cached_res["status"] = "ok"
         cached_res["resumed_from_cache"] = True

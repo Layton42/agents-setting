@@ -17,7 +17,7 @@ Portable Windows 11 configuration kit for Orca, Antigravity (`agy`), Claude Code
 | `orca-setup/A2A-COMPACT.md` | `%USERPROFILE%\.agents\docs\A2A-COMPACT.md` | reference | Internal agent wire protocol |
 | `orca-setup/scripts/apply-setup.ps1` | run from repo | script | Backs up existing files and applies `orca-setup/` |
 | `scripts/export-from-local.ps1` | run from repo | script | Exports sanitized live configs/tools and audits for PII/secrets |
-| `extras/` | copy as needed to `D:\orca-tools\` | optional | Batch runner, `pack-context.py`, timeout report, routing, `cos-guard`, temp cleanup, `visual_diff.py` |
+| `extras/` | copy as needed to `D:\Orca\orca-tools\` | optional | Batch runner, `pack-context.py`, timeout report, routing, `cos-guard`, temp cleanup, `visual_diff.py` |
 
 See [WHY.md](./WHY.md) ([한국어](./WHY.ko.md)) for design rationale and measured results, and [extras/README.md](./extras/README.md) for optional tool modules.
 

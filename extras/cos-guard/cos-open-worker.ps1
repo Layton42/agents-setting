@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $cosExe = "<COS_MESH_DIR>\.venv\Scripts\cos.exe"
-$cfg    = "D:\orca-tools\cos-guard\cos.json"
+$cfg    = "D:\Orca\orca-tools\cos-guard\cos.json"
 
 # 흔한 티어 별칭을 cos.json 허용값(free, neon, opus, sonnet)으로 자동 보정
 $tierMap = @{

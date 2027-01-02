@@ -6,7 +6,9 @@ This document records the design rationale, rejected alternatives, and measured 
 
 ## 1. Single source of truth and minimal always-on prompts
 
-Duplicating routing rules across `AGENTS.md` and `CLAUDE.md` causes drift and burns tokens on every turn. Full orchestration, routing, quota, and `A2A-COMPACT` rules live in `orchestration-routing.md` and `A2A-COMPACT.md`, with one-line pointers in entry files.
+Duplicating routing rules across `AGENTS.md` and `CLAUDE.md` causes drift and burns tokens on every turn. The full rules live in shared reference files, with short pointers in entry files. `orchestration-routing.md` holds what every delegation needs (when to delegate, sensitivity limits, prohibitions, quota) and points to `orchestration-free-workers.md` or `orchestration-paid-workers.md` (COS-GUARD, `A2A-COMPACT`). `A2A-COMPACT.md` is the standalone protocol reference.
+
+The routing file was split by use on 2027-01-02. An agent used to read all 14,939 characters for any delegation; it now reads 9,088 for free workers (-39%) or 11,156 for paid workers (-25%). Compressing the wording further was rejected because it saved little and risked blurring prohibitions and exceptions. Those safety rules stay in the file that is read first.
 
 Always-on Antigravity rules dropped from 4 files (74 lines) to 2 files (40 lines, -45.9%): `AGENTS.md` (12 lines) and `core-windows.md` (28 lines). Situational rules (`cos-guard-verify.md`, `free-worker-routing.md`, `visual-verification.md`) load under `trigger: model_decision`, and specialist skills load from `skill-catalog/SKILL.md`.
 
@@ -32,8 +34,8 @@ Five read-only runs against a fixture with one intentional `ZeroDivisionError` (
 
 `run-opencode-batch.py` enforces the 6-model local LiteLLM allowlist, DLP secret scanning, OpenRouter quota blocking (`exit 3` on `key_usage_usd > 0`), and `verify_cmd` precedence over `ST:OK`.
 
-Stage 2 split the 1,904-line monolith into a thin entrypoint (<= 450 lines) plus `orca_batch/` (`dlp_guard.py`, `compact_wire.py`, `checkpoint.py`, `telemetry.py`, `worker_proc.py`) with zero runtime monkey-patches. Timeout aborts (`wall`, `idle`, `provider`) append structured records to `timeout-incidents.jsonl`, summarized by `report-timeouts.py` or `--report-timeouts`.
+Stage 2 split the 1,904-line monolith into a thin entrypoint (<= 450 lines) plus `orca_batch/` (`dlp_guard.py`, `compact_wire.py`, `checkpoint.py`, `telemetry.py`, `worker_proc.py`) with zero runtime monkey-patches. Later additions are `contract.py` (contract grammar), `preflight.py` (setup check before launch), and `proc_tree.py` (process-tree cleanup). Timeout aborts (`wall`, `idle`, `provider`) append structured records to `timeout-incidents.jsonl`, summarized by `report-timeouts.py` or `--report-timeouts`.
 
 ## 5. Fail-closed temp quarantine without AI delete permissions
 
-AI sessions keep all shell delete bans (`rm`, `Remove-Item`, `git rm`, programmatic delete) intact. Temporary scripts write to `%USERPROFILE%\AppData\Local\Temp\agent-tmp\`. Agents clean up managed temp paths only via `node "D:\orca-tools\safe-trash-temp.mjs" "<path>"`, which validates hardcoded `os.homedir()` allowlist roots, rejects symlinks/junctions/`.git`/`.env`/`secrets`, enforces caps (<= 100 files, <= 50 MB), moves targets into `D:\orca-tools\_trash\<YYYYMMDD>\`, and logs JSONL audits. An OS-level Windows Task Scheduler job (`purge-expired-temp.ps1`) purges items older than 7 days.
+AI sessions keep all shell delete bans (`rm`, `Remove-Item`, `git rm`, programmatic delete) intact. Temporary scripts write to `%USERPROFILE%\AppData\Local\Temp\agent-tmp\`. Agents clean up managed temp paths only via `node "D:\Orca\orca-tools\safe-trash-temp.mjs" "<path>"`, which validates hardcoded `os.homedir()` allowlist roots, rejects symlinks/junctions/`.git`/`.env`/`secrets`, enforces caps (<= 100 files, <= 50 MB), moves targets into `D:\Orca\orca-tools\_trash\<YYYYMMDD>\`, and logs JSONL audits. An OS-level Windows Task Scheduler job (`purge-expired-temp.ps1`) purges items older than 7 days.
